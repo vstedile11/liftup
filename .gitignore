@@ -1,0 +1,35 @@
+# Flutter/Dart
+.dart_tool/
+.packages
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Android
+android/local.properties
+android/.gradle/
+android/.idea/
+android/*.iml
+android/app/debug/
+android/app/profile/
+android/app/release/
+
+# iOS/macOS/Linux/Windows (gerados)
+ios/
+macos/
+linux/
+windows/
+web/
+
+# IDE
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Misc
+.DS_Store
+Thumbs.db
+*.log

@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../fmt.dart';
+import '../i18n.dart';
 import '../theme.dart';
 
 /// Teclado numérico embutido do Liftup (estilo Hevy): teclado próprio em vez
@@ -36,7 +38,7 @@ class NumPad extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final step = allowDecimal ? '2,5' : '1';
+    final step = allowDecimal ? tr('2,5', '2.5', '2,5') : '1';
     return Container(
       key: const ValueKey('liftup-numpad'),
       decoration: const BoxDecoration(
@@ -72,12 +74,12 @@ class NumPad extends StatelessWidget {
                   minimumSize: Size.zero,
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 ),
-                child: const Row(
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('Concluído', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                    SizedBox(width: 1),
-                    Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+                    Text(tr('Concluído', 'Done', 'Listo'), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                    const SizedBox(width: 1),
+                    const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
                   ],
                 ),
               ),
@@ -110,8 +112,8 @@ class NumPad extends StatelessWidget {
             _digit('0'),
             allowDecimal
                 ? _digit(
-                    ',',
-                    onTap: () => onDigit(','),
+                    decimalSeparator(),
+                    onTap: () => onDigit(decimalSeparator()),
                   )
                 : const SizedBox(),
             const SizedBox(),

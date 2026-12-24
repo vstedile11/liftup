@@ -4,8 +4,11 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../fmt.dart';
+import '../i18n.dart';
+import '../exercise_catalog.dart';
 import '../models.dart';
 import '../numpad_state.dart';
+import '../settings.dart';
 import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -13,13 +16,17 @@ import '../widgets/num_pad.dart';
 import '../widgets/rest_timer_sheet.dart';
 import '../widgets/set_type_sheet.dart';
 import '../widgets/workout_clock_sheet.dart';
+import 'exercise_picker_screen.dart';
+import 'routine_editor_screen.dart';
 import 'summary_screen.dart';
 
 class WorkoutScreen extends StatefulWidget {
   const WorkoutScreen({super.key, required this.store, this.onCollapse, this.onGoHome});
   final AppStore store;
+
   /// Volta para a aba Início (setinha do header).
   final VoidCallback? onCollapse;
+
   /// Vai para a Home após finalizar (o resumo ainda é empilhado por cima).
   final VoidCallback? onGoHome;
 
@@ -33,6 +40,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
   /// Campo em edição (exercício, série e se é carga ou reps) + o que está digitado.
   _Field? _field;
   String _buffer = '';
+  bool _padCleanupScheduled = false;
 
   bool get _editing => _field != null;
 
@@ -58,7 +66,9 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
       builder: (context, _) {
         final store = widget.store;
         if (store.active == null) {
-          _field = null;
+          if (_field != null || _buffer.isNotEmpty || numPadOpen.value) {
+            _schedulePadCleanup();
+          }
           return _startView(store);
         }
         return _activeView(store);
@@ -69,97 +79,198 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
   // ------------------------------------------------------------------ início
 
   Widget _startView(AppStore store) {
+    final routines = store.routines;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 112),
       children: [
-        const Text('Treino', style: T.display),
+        Text(tr('Treino', 'Workout', 'Entreno'), style: T.display),
         const SizedBox(height: 6),
-        const Text('Escolha o treino de hoje', style: TextStyle(fontSize: 14.5, color: L.soft)),
+        Text(
+          tr('Escolha ou personalize seu treino', 'Choose or customize your workout', 'Elige o personaliza tu entrenamiento'),
+          style: const TextStyle(fontSize: 14.5, color: L.soft),
+        ),
         const SizedBox(height: 24),
-        ...templates.map(
-          (t) => Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: SurfaceCard(
-              padding: const EdgeInsets.all(18),
-              onTap: () {
-                HapticFeedback.mediumImpact();
-                store.startWorkout(t);
-              },
-              child: Row(
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: L.ink,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      t.id == 'legs' ? Icons.directions_run_rounded : Icons.fitness_center_rounded,
-                      color: L.bg,
-                      size: 22,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(t.name, style: T.headline),
-                        const SizedBox(height: 3),
-                        Text(t.subtitle, style: const TextStyle(fontSize: 13, color: L.soft)),
-                      ],
-                    ),
-                  ),
-                  const Icon(Icons.chevron_right_rounded, color: L.faint),
-                ],
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        OutlinedButton.icon(
-          onPressed: () => store.startWorkout(templates.first),
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size.fromHeight(50),
-            foregroundColor: L.ink,
-            side: const BorderSide(color: L.line),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          ),
-          icon: const Icon(Icons.add_rounded, size: 20),
-          label: const Text('Treino livre', style: TextStyle(fontWeight: FontWeight.w600)),
-        ),
-        const SizedBox(height: 30),
-        const SectionTitle('Últimos treinos'),
-        const SizedBox(height: 10),
-        ...store.history.take(3).map(
-              (w) => Padding(
-                padding: const EdgeInsets.symmetric(vertical: 9),
+        ...routines.map((t) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: SurfaceCard(
+                padding: const EdgeInsets.all(16),
+                onTap: () {
+                  HapticFeedback.mediumImpact();
+                  store.startWorkout(t);
+                },
                 child: Row(
                   children: [
                     Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(color: L.surface, borderRadius: BorderRadius.circular(10)),
-                      child: const Icon(Icons.check_rounded, size: 18, color: L.soft),
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(color: L.ink, borderRadius: BorderRadius.circular(12)),
+                      child: Icon(
+                        t.id == 'legs' ? Icons.directions_run_rounded : Icons.fitness_center_rounded,
+                        color: L.bg,
+                        size: 22,
+                      ),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(w.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                          Text('${shortDate(w.date)} · ${w.minutes} min · ${volume(w.volume)}',
-                              style: const TextStyle(fontSize: 12.5, color: L.soft)),
+                          Text(t.displayName, style: T.headline),
+                          const SizedBox(height: 3),
+                          Text(
+                            '${t.displaySubtitle} · ${t.exercises.length} ${tr('exercícios', 'exercises', 'ejercicios')}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13, color: L.soft),
+                          ),
                         ],
                       ),
+                    ),
+                    IconButton(
+                      onPressed: () => _routineMenu(store, t),
+                      icon: const Icon(Icons.more_vert_rounded, color: L.faint),
+                      tooltip: tr('Opções', 'Options', 'Opciones'),
                     ),
                   ],
                 ),
               ),
+            )),
+        const SizedBox(height: 6),
+        FilledButton.icon(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => RoutineEditorScreen(store: store)),
+          ),
+          icon: const Icon(Icons.add_rounded),
+          label: Text(tr('Criar treino', 'Create workout', 'Crear entrenamiento'), style: const TextStyle(fontWeight: FontWeight.w700)),
+        ),
+        const SizedBox(height: 10),
+        TextButton(
+          onPressed: () => _startQuickWorkout(store),
+          child: Text(tr('Iniciar treino rápido (sem salvar)', 'Start quick workout (no save)', 'Iniciar rápido (sin guardar)'),
+              style: const TextStyle(color: L.soft, fontWeight: FontWeight.w600)),
+        ),
+        const SizedBox(height: 24),
+        SectionTitle(tr('Últimos treinos', 'Recent workouts', 'Últimos entrenamientos')),
+        const SizedBox(height: 10),
+        if (store.history.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            child: Text(
+              tr('Nenhum treino registrado ainda.', 'No workouts recorded yet.', 'Aún no hay entrenamientos registrados.'),
+              style: const TextStyle(fontSize: 13.5, color: L.soft),
             ),
+          )
+        else
+          ...store.recent.take(3).map(
+                (w) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 9),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(color: L.surface, borderRadius: BorderRadius.circular(10)),
+                        child: const Icon(Icons.check_rounded, size: 18, color: L.soft),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(w.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                            Text(
+                              '${shortDate(w.date)} · ${w.minutes} min · ${store.volumeText(w.volume)}',
+                              style: const TextStyle(fontSize: 12.5, color: L.soft),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
       ],
     );
+  }
+
+  void _routineMenu(AppStore store, Routine r) {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Align(alignment: Alignment.centerLeft, child: Text(r.displayName, style: T.headline)),
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: Text(tr('Editar treino', 'Edit workout', 'Editar entrenamiento')),
+              subtitle: Text(tr('Nome e exercícios', 'Name and exercises', 'Nombre y ejercicios')),
+              onTap: () {
+                Navigator.pop(ctx);
+                Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => RoutineEditorScreen(store: store, routine: r),
+                ));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.content_copy_rounded),
+              title: Text(tr('Duplicar', 'Duplicate', 'Duplicar')),
+              onTap: () {
+                Navigator.pop(ctx);
+                final copy = r.copy();
+                store.saveRoutine(Routine(
+                  id: 'r${DateTime.now().millisecondsSinceEpoch}',
+                  name: '${r.name} (${tr('cópia', 'copy', 'copia')})',
+                  exercises: copy.exercises,
+                ));
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline_rounded, color: L.danger),
+              title: Text(tr('Apagar treino', 'Delete workout', 'Eliminar entrenamiento'), style: const TextStyle(color: L.danger)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _confirmDeleteRoutine(store, r);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _confirmDeleteRoutine(AppStore store, Routine r) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: L.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(tr('Apagar treino?', 'Delete workout?', '¿Eliminar entrenamiento?'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+        content: Text(tr('“${r.displayName}” será removido da sua lista.', '"${r.displayName}" will be removed from your list.', '"${r.displayName}" se eliminará de tu lista.'),
+            style: const TextStyle(color: L.soft)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Cancelar', 'Cancel', 'Cancelar'), style: const TextStyle(color: L.soft))),
+          TextButton(
+            onPressed: () { Navigator.pop(ctx); store.deleteRoutine(r.id); },
+            child: Text(tr('Apagar', 'Delete', 'Eliminar'), style: const TextStyle(color: L.danger, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _startQuickWorkout(AppStore store) async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => const _QuickWorkoutNameDialog(),
+    );
+    if (name == null) return;
+    final clean = name.trim();
+    store.startFreeWorkout(name: clean.isEmpty ? tr('Meu treino', 'My workout', 'Mi entrenamiento') : clean);
   }
 
   // --------------------------------------------------------------- em treino
@@ -173,85 +284,125 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
     return PopScope(
       canPop: !_editing,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _closePad();
+        if (!didPop) _dismissPad();
       },
       child: Column(
-      children: [
-        // Top bar estilo Hevy: ⌄ Treino · relógio · Concluir.
-        Padding(
-          padding: const EdgeInsets.fromLTRB(10, 4, 14, 6),
-          child: Row(
-            children: [
-              IconButton(
-                onPressed: widget.onCollapse,
-                icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 28),
-                color: L.ink,
-              ),
-              Expanded(
-                child: Text(
-                  store.active!.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+        children: [
+          // Top bar estilo Hevy: ⌄ Treino · relógio · Concluir.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 14, 6),
+            child: Row(
+              children: [
+                IconButton(
+                  onPressed: () {
+                    _dismissPad();
+                    widget.onCollapse?.call();
+                  },
+                  icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 28),
+                  color: L.ink,
                 ),
-              ),
-              IconButton(
-                onPressed: () => _showWorkoutTimer(store),
-                icon: const Icon(Icons.timer_outlined, size: 22, color: L.ink),
-              ),
-              const SizedBox(width: 4),
-              GestureDetector(
-                onTap: () => _finish(store),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
-                  decoration: BoxDecoration(color: L.blue, borderRadius: BorderRadius.circular(16)),
-                  child: const Text('Concluir',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white, letterSpacing: -0.2)),
+                Expanded(
+                  child: Text(
+                    store.active!.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.3),
+                  ),
                 ),
-              ),
-            ],
-          ),
-        ),
-        // Barra de progresso do treino.
-        ClipRRect(
-          borderRadius: BorderRadius.circular(2),
-          child: SizedBox(
-            height: 3,
-            child: LinearProgressIndicator(
-              value: total == 0 ? 0 : done / total,
-              backgroundColor: Colors.white.withValues(alpha: 0.08),
-              valueColor: const AlwaysStoppedAnimation(L.blue),
-              minHeight: 3,
+                IconButton(
+                  onPressed: () => _showWorkoutTimer(store),
+                  icon: const Icon(Icons.timer_outlined, size: 22, color: L.ink),
+                ),
+                const SizedBox(width: 4),
+                GestureDetector(
+                  onTap: () => _finish(store),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    decoration: BoxDecoration(color: L.blue, borderRadius: BorderRadius.circular(16)),
+                    child: Text(
+                      tr('Concluir', 'Finish', 'Terminar'),
+                      maxLines: 1,
+                      style: const TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white, letterSpacing: -0.2),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ),
-        // Strip de métricas: Duração · Volume · Séries.
-        Container(
-          margin: const EdgeInsets.fromLTRB(0, 0, 0, 2),
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
-          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: L.line, width: 0.6))),
-          child: Row(
-            children: [
-              _summary('Duração', _durationLabel(startSeconds), blue: true),
-              _summary('Volume', volume(w.volume)),
-              _summary('Séries', '$done/$total'),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(0, 10, 0, _editing ? 8 : 20),
-            children: [
-              ...List.generate(w.exercises.length, (i) => _exerciseCard(store, i)),
-              TextButton(
-                onPressed: () => _confirmDiscard(store),
-                child: const Text('Descartar treino', style: TextStyle(color: L.soft, fontWeight: FontWeight.w600)),
+          // Barra de progresso do treino.
+          ClipRRect(
+            borderRadius: BorderRadius.circular(2),
+            child: SizedBox(
+              height: 3,
+              child: LinearProgressIndicator(
+                value: total == 0 ? 0 : done / total,
+                backgroundColor: Colors.white.withValues(alpha: 0.08),
+                valueColor: const AlwaysStoppedAnimation(L.blue),
+                minHeight: 3,
               ),
-            ],
+            ),
           ),
-        ),
-        if (_editing) _pad(),
-      ],
+          // Strip de métricas: Duração · Volume · Séries.
+          Container(
+            margin: const EdgeInsets.fromLTRB(0, 0, 0, 2),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: L.line, width: 0.6))),
+            child: Row(
+              children: [
+                _summary(tr('Duração', 'Duration', 'Duración'), _durationLabel(startSeconds), blue: true),
+                _summary(tr('Volume', 'Volume', 'Volumen'), store.volumeText(w.volume)),
+                _summary(tr('Séries', 'Sets', 'Series'), '$done/$total'),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(0, 10, 0, _editing ? 8 : 120),
+              children: [
+                ...List.generate(w.exercises.length, (i) => _exerciseCard(store, i)),
+                if (w.exercises.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
+                    child: Text(
+                      tr(
+                        'Nenhum exercício ainda.\nToque em “Adicionar exercício” para montar seu treino.',
+                        'No exercises yet.\nTap “Add exercise” to build your workout.',
+                        'Aún no hay ejercicios.\nToca “Añadir ejercicio” para armar tu entrenamiento.',
+                      ),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 14, color: L.soft, height: 1.4),
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: OutlinedButton.icon(
+                    onPressed: () => _addExercise(store),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                      foregroundColor: L.ink,
+                      side: const BorderSide(color: L.line),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 20),
+                    label: Text(
+                      tr('Adicionar exercício', 'Add exercise', 'Añadir ejercicio'),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => _confirmDiscard(store),
+                  child: Text(
+                    tr('Descartar treino', 'Discard workout', 'Descartar entrenamiento'),
+                    style: const TextStyle(color: L.soft, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_editing) _pad(),
+        ],
       ),
     );
   }
@@ -286,32 +437,48 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
         ),
       );
 
-  static IconData _iconFor(String muscle) => switch (muscle) {
-        'Peito' => Icons.accessibility_new_rounded,
-        'Costas' => Icons.rowing_rounded,
-        'Ombro' => Icons.sports_gymnastics_rounded,
-        'Bíceps' => Icons.front_hand_rounded,
-        'Tríceps' => Icons.back_hand_rounded,
-        'Quadríceps' => Icons.directions_run_rounded,
-        'Posterior' => Icons.airline_seat_legroom_extra_rounded,
-        'Panturrilha' => Icons.directions_walk_rounded,
-        _ => Icons.fitness_center_rounded,
-      };
-
   Widget _headerChip(String label, IconData icon) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(icon, size: 13, color: L.faint),
-        const SizedBox(width: 3),
-        Text(label, style: T.tiny),
-      ],
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 13, color: L.faint),
+          const SizedBox(width: 3),
+          Text(label, style: T.tiny, maxLines: 1),
+        ],
+      ),
+    );
+  }
+
+  Widget _exerciseThumb(String id) {
+    final hit = catalogById(id);
+    final url = hit?.image ?? '';
+    return Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(shape: BoxShape.circle, color: L.surfaceHigh, border: Border.all(color: L.line, width: 1)),
+      clipBehavior: Clip.antiAlias,
+      child: url.isEmpty
+          ? const Icon(Icons.fitness_center_rounded, color: L.soft, size: 20)
+          : Image.network(
+              url,
+              width: 44,
+              height: 44,
+              fit: BoxFit.cover,
+              cacheWidth: 120,
+              cacheHeight: 120,
+              filterQuality: FilterQuality.low,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => const Icon(Icons.fitness_center_rounded, color: L.soft, size: 20),
+            ),
     );
   }
 
   Widget _exerciseCard(AppStore store, int i) {
     final ex = store.active!.exercises[i];
     final done = ex.doneSets;
+    final unit = store.settings.weightUnitLabel;
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: AnimatedContainer(
@@ -331,12 +498,19 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(ex.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -0.4, color: L.blue)),
+                        Text(
+                          ex.name,
+                          style: const TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: -0.4, color: L.blue),
+                        ),
                         const SizedBox(height: 2),
-                        Text(ex.muscle, style: const TextStyle(fontSize: 12, color: L.faint)),
+                        Text(muscleName(ex.muscle), style: const TextStyle(fontSize: 12, color: L.faint)),
                       ],
                     ),
                   ),
+                  const SizedBox(width: 10),
+                  _exerciseThumb(ex.id),
+                  const SizedBox(width: 4),
                   TopIconButton(icon: Icons.more_vert_rounded, size: 20, onTap: () => _exerciseMenu(store, i)),
                 ],
               ),
@@ -344,38 +518,69 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
             const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   _actionChip(
                     icon: Icons.timer_outlined,
-                    label: ex.restSeconds == 0 ? 'Descanso: --' : 'Descanso: ${ex.restSeconds}s',
+                    label: ex.restSeconds == 0
+                        ? tr('Descanso: --', 'Rest: --', 'Descanso: --')
+                        : tr('Descanso: ${ex.restSeconds}s', 'Rest: ${ex.restSeconds}s', 'Descanso: ${ex.restSeconds}s'),
                     onTap: () => _openRestSheet(store, i),
                   ),
-                  const SizedBox(width: 10),
                   _actionChip(
                     icon: Icons.note_add_outlined,
-                    label: 'Nota',
+                    label: tr('Nota', 'Note', 'Nota'),
                     onTap: () => _openNote(store, i),
                   ),
-                  const Spacer(),
-                  Text('$done/${ex.sets.length}', style: const TextStyle(fontSize: 12, color: L.faint)),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text('$done/${ex.sets.length}', style: const TextStyle(fontSize: 12, color: L.faint)),
+                  ),
                 ],
               ),
             ),
+            if (ex.note != null && ex.note!.trim().isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(Icons.sticky_note_2_outlined, size: 14, color: L.faint),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        ex.note!.trim(),
+                        style: const TextStyle(fontSize: 12.5, color: L.soft, height: 1.35),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
               child: Row(
                 children: [
-                  const SizedBox(width: 50, child: Padding(padding: EdgeInsets.only(left: 16), child: Text('SÉRIE', style: T.tiny))),
-                  const Expanded(
-                    flex: 5,
-                    child: Padding(padding: EdgeInsets.only(left: 6), child: Text('ANTERIOR', style: T.tiny)),
+                  SizedBox(
+                    width: 34,
+                    child: Text(tr('SÉRIE', 'SET', 'SERIE'), style: T.tiny, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center),
                   ),
-                  Expanded(flex: 4, child: _headerChip('KG', Icons.fitness_center_rounded)),
-                  const SizedBox(width: 6),
-                  Expanded(flex: 4, child: _headerChip('REPS', Icons.repeat_rounded)),
-                  const SizedBox(width: 52, child: Icon(Icons.check_rounded, size: 15, color: L.faint)),
+                  Expanded(
+                    flex: 5,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: Text(tr('ANTERIOR', 'PREV.', 'ANTERIOR'), style: T.tiny, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+                  Expanded(flex: 4, child: _headerChip(unit.toUpperCase(), Icons.fitness_center_rounded)),
+                  const SizedBox(width: 4),
+                  Expanded(flex: 4, child: _headerChip(tr('REPS', 'REPS', 'REPS'), Icons.repeat_rounded)),
+                  const SizedBox(width: 36, child: Icon(Icons.check_rounded, size: 15, color: L.faint)),
                 ],
               ),
             ),
@@ -393,14 +598,17 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
                     store.addSet(i);
                   },
                   borderRadius: BorderRadius.circular(16),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 13),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 13),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.add_rounded, size: 18, color: L.soft),
-                        SizedBox(width: 6),
-                        Text('Adicionar série', style: TextStyle(fontSize: 13.5, color: L.ink, fontWeight: FontWeight.w600)),
+                        const Icon(Icons.add_rounded, size: 18, color: L.soft),
+                        const SizedBox(width: 6),
+                        Text(
+                          tr('Adicionar série', 'Add set', 'Añadir serie'),
+                          style: const TextStyle(fontSize: 13.5, color: L.ink, fontWeight: FontWeight.w600),
+                        ),
                       ],
                     ),
                   ),
@@ -427,7 +635,14 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
             children: [
               Icon(icon, size: 15, color: L.soft),
               const SizedBox(width: 6),
-              Text(label, style: const TextStyle(fontSize: 12.5, color: L.ink, fontWeight: FontWeight.w600)),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.5, color: L.ink, fontWeight: FontWeight.w600),
+                ),
+              ),
             ],
           ),
         ),
@@ -441,6 +656,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
     final ex = store.active!.exercises[i];
     final s = ex.sets[j];
     final prev = j < ex.previous.length ? ex.previous[j] : null;
+    final unit = store.settings.weightUnitLabel;
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 0),
       padding: const EdgeInsets.symmetric(vertical: 5),
@@ -448,69 +664,74 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
         color: s.done ? const Color(0xFF1B4B22) : Colors.transparent,
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Row(
           children: [
-          // Selo do tipo: toque abre "Selecionar tipo de série".
-          GestureDetector(
-            onTap: () => _openTypeMenu(store, i, j),
-            child: Container(
-              width: 30,
-              height: 38,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: s.done ? Colors.white.withValues(alpha: 0.14) : Colors.white.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(11),
-              ),
-              child: Text(
-                s.type == SetType.normal ? '${j + 1}' : s.type.tag,
-                style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: Color(s.type.hex)),
-              ),
-            ),
-          ),
-          Expanded(
-            flex: 5,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 6),
-              child: Text(
-                prev == null ? '—' : '${kg(prev.$1)}kg × ${prev.$2}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    fontSize: 13,
-                    color: s.done ? Colors.white.withValues(alpha: 0.55) : L.faint,
-                    fontWeight: FontWeight.w500),
-              ),
-            ),
-          ),
-          Expanded(
-            flex: 4,
-            child: _valueBox(i, j, _FieldKind.kg, kg(s.kg), _field == _Field(i, j, _FieldKind.kg), s.done, s.type == SetType.warmup),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            flex: 4,
-            child: _valueBox(i, j, _FieldKind.reps, '${s.reps}', _field == _Field(i, j, _FieldKind.reps), s.done, s.type == SetType.warmup),
-          ),
-          SizedBox(
-            width: 36,
-            child: Center(
-              child: GestureDetector(
-                onTap: () => _toggleSet(store, i, j),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(11),
-                    color: s.done ? L.positive : Colors.transparent,
-                    border: Border.all(color: s.done ? L.positive : L.line, width: 1.5),
-                  ),
-                  child: s.done ? const Icon(Icons.check_rounded, size: 18, color: Color(0xFF06240B)) : null,
+            // Selo do tipo: toque abre "Selecionar tipo de série".
+            GestureDetector(
+              onTap: () => _openTypeMenu(store, i, j),
+              child: Container(
+                width: 34,
+                height: 38,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: s.done ? Colors.white.withValues(alpha: 0.14) : Colors.white.withValues(alpha: 0.06),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Text(
+                  s.type == SetType.normal ? '${j + 1}' : s.type.tag,
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: Color(s.type.hex)),
                 ),
               ),
             ),
-          ),
+            Expanded(
+              flex: 5,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    prev == null ? '—' : '${store.weightNumber(prev.$1)} $unit × ${prev.$2}',
+                    maxLines: 1,
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: s.done ? Colors.white.withValues(alpha: 0.55) : L.faint,
+                        fontWeight: FontWeight.w500),
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              flex: 4,
+              child: _valueBox(i, j, _FieldKind.weight, store.weightNumber(s.kg),
+                  _field == _Field(i, j, _FieldKind.weight), s.done, s.type == SetType.warmup),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              flex: 4,
+              child: _valueBox(i, j, _FieldKind.reps, '${s.reps}', _field == _Field(i, j, _FieldKind.reps),
+                  s.done, s.type == SetType.warmup),
+            ),
+            SizedBox(
+              width: 36,
+              child: Center(
+                child: GestureDetector(
+                  onTap: () => _toggleSet(store, i, j),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(11),
+                      color: s.done ? L.positive : Colors.transparent,
+                      border: Border.all(color: s.done ? L.positive : L.line, width: 1.5),
+                    ),
+                    child: s.done ? const Icon(Icons.check_rounded, size: 18, color: Color(0xFF06240B)) : null,
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -534,15 +755,21 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
             width: focused ? 1.6 : 1,
           ),
         ),
-        child: Text(
-          focused ? (_buffer.isEmpty ? '0' : _buffer) : text,
-          maxLines: 1,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.2,
-            fontFeatures: const [FontFeature.tabularFigures()],
-            color: warmup && !focused ? L.soft : L.ink,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              focused ? (_buffer.isEmpty ? '0' : _buffer) : text,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.2,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: warmup && !focused ? L.soft : L.ink,
+              ),
+            ),
           ),
         ),
       ),
@@ -550,48 +777,115 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
   }
 
   void _openField(int exIndex, int setIndex, _FieldKind kind) {
-    final s = widget.store.active!.exercises[exIndex].sets[setIndex];
+    final active = widget.store.active;
+    if (active == null || exIndex < 0 || exIndex >= active.exercises.length) {
+      _dismissPad();
+      return;
+    }
+    final sets = active.exercises[exIndex].sets;
+    if (setIndex < 0 || setIndex >= sets.length) {
+      _dismissPad();
+      return;
+    }
+    final s = sets[setIndex];
     HapticFeedback.selectionClick();
     numPadOpen.value = true;
     setState(() {
       _field = _Field(exIndex, setIndex, kind);
-      _buffer = kind == _FieldKind.kg ? kg(s.kg) : '${s.reps}';
+      _buffer = kind == _FieldKind.weight ? widget.store.weightNumber(s.kg) : '${s.reps}';
     });
   }
 
-  /// kg → reps → próxima série (kg) → … → conclui a série.
+  /// carga → reps → próxima série (carga) → … → conclui a série.
   void _nextField() {
     final f = _field;
     if (f == null) return;
-    if (f.kind == _FieldKind.kg) {
+    if (f.kind == _FieldKind.weight) {
       _openField(f.exIndex, f.setIndex, _FieldKind.reps);
       return;
     }
-    final ex = widget.store.active!.exercises[f.exIndex];
+    final active = widget.store.active;
+    if (active == null || f.exIndex < 0 || f.exIndex >= active.exercises.length) {
+      _dismissPad();
+      return;
+    }
+    final ex = active.exercises[f.exIndex];
+    if (f.setIndex < 0 || f.setIndex >= ex.sets.length) {
+      _dismissPad();
+      return;
+    }
     if (f.setIndex + 1 < ex.sets.length) {
-      _openField(f.exIndex, f.setIndex + 1, _FieldKind.kg);
+      _openField(f.exIndex, f.setIndex + 1, _FieldKind.weight);
+    } else if (ex.sets[f.setIndex].done) {
+      _dismissPad();
     } else {
       _toggleSet(widget.store, f.exIndex, f.setIndex);
     }
   }
 
-  void _closePad() {
-    numPadOpen.value = false;
-    final f = _field;
-    if (f == null) return;
-    // Fecha marcando a série atual como concluída.
-    final ex = widget.store.active!.exercises[f.exIndex];
-    if (!ex.sets[f.setIndex].done) _toggleSet(widget.store, f.exIndex, f.setIndex);
+  void _schedulePadCleanup() {
+    if (_padCleanupScheduled) return;
+    _padCleanupScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _padCleanupScheduled = false;
+      if (!mounted) return;
+      numPadOpen.value = false;
+      if (_field != null || _buffer.isNotEmpty) {
+        setState(() {
+          _field = null;
+          _buffer = '';
+        });
+      }
+    });
+  }
+
+  /// Fecha o teclado sem alterar o estado da série.
+  void _dismissPad() {
+    if (numPadOpen.value) numPadOpen.value = false;
+    if (_field == null && _buffer.isEmpty) return;
+    if (!mounted) {
+      _field = null;
+      _buffer = '';
+      return;
+    }
     setState(() {
       _field = null;
       _buffer = '';
     });
   }
 
+  /// Botão "Concluído" do teclado: confirma e marca a série atual como feita.
+  void _completeCurrentAndClose() {
+    final f = _field;
+    final active = widget.store.active;
+    if (f == null || active == null || f.exIndex >= active.exercises.length) {
+      _dismissPad();
+      return;
+    }
+    final sets = active.exercises[f.exIndex].sets;
+    if (f.setIndex >= sets.length) {
+      _dismissPad();
+      return;
+    }
+    if (!sets[f.setIndex].done) {
+      _toggleSet(widget.store, f.exIndex, f.setIndex);
+    } else {
+      _dismissPad();
+    }
+  }
+
   void _pressDigit(String d) {
-    if (d == ',' && _field?.kind == _FieldKind.reps) return;
-    var next = '$_buffer$d';
-    if (next.startsWith('0') && next.length > 1 && next[1] != ',') next = next.substring(1);
+    final kind = _field?.kind;
+    if (kind == null) return;
+    final decimal = decimalSeparator();
+    if (d == ',' || d == '.') {
+      if (kind != _FieldKind.weight || _buffer.contains(decimal)) return;
+      d = decimal;
+    } else if (!RegExp(r'^\d$').hasMatch(d)) {
+      return;
+    }
+    var next = _buffer.isEmpty && d == decimal ? '0$decimal' : '$_buffer$d';
+    if (next.startsWith('0') && next.length > 1 && next[1] != decimal) next = next.substring(1);
     if (next.length > 6) return;
     HapticFeedback.selectionClick();
     setState(() => _buffer = next);
@@ -599,8 +893,9 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
   }
 
   void _backspace() {
+    if (_buffer.isEmpty) return;
     HapticFeedback.selectionClick();
-    setState(() => _buffer = _buffer.isEmpty ? '' : _buffer.substring(0, _buffer.length - 1));
+    setState(() => _buffer = _buffer.substring(0, _buffer.length - 1));
     _commit();
   }
 
@@ -608,11 +903,12 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
     final f = _field;
     if (f == null) return;
     HapticFeedback.selectionClick();
-    final step = f.kind == _FieldKind.kg ? 2.5 : 1;
+    final lbMode = widget.store.settings.weightUnit == WeightUnit.lb;
+    final step = f.kind == _FieldKind.weight ? (lbMode ? 5.0 : 2.5) : 1.0;
     final value = double.tryParse(_buffer.replaceAll(',', '.')) ?? 0;
     final next = value + step * sign;
     if (next < 0) return;
-    setState(() => _buffer = f.kind == _FieldKind.kg ? kg(next) : '${next.toInt()}');
+    setState(() => _buffer = f.kind == _FieldKind.weight ? kg(next) : '${next.toInt()}');
     _commit();
   }
 
@@ -620,11 +916,25 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
   void _commit() {
     final f = _field;
     if (f == null) return;
+    final active = widget.store.active;
+    if (active == null) return;
+    if (f.exIndex < 0 || f.exIndex >= active.exercises.length) return;
+    if (f.setIndex < 0 || f.setIndex >= active.exercises[f.exIndex].sets.length) return;
     final value = _buffer.replaceAll(',', '.');
-    if (value.isEmpty) return;
-    if (f.kind == _FieldKind.kg) {
+    if (value.isEmpty) {
+      if (f.kind == _FieldKind.weight) {
+        widget.store.editSet(f.exIndex, f.setIndex, kg: 0);
+      } else {
+        widget.store.editSet(f.exIndex, f.setIndex, reps: 0);
+      }
+      return;
+    }
+    if (f.kind == _FieldKind.weight) {
       final v = double.tryParse(value);
-      if (v != null) widget.store.editSet(f.exIndex, f.setIndex, kg: v);
+      // O campo digita na unidade exibida (kg ou lb); o modelo guarda em kg.
+      if (v != null) {
+        widget.store.editSet(f.exIndex, f.setIndex, kg: widget.store.settings.kgFromDisplay(v));
+      }
     } else {
       final v = value.replaceAll(RegExp(r'\D'), '');
       if (v.isNotEmpty) widget.store.editSet(f.exIndex, f.setIndex, reps: int.parse(v));
@@ -632,82 +942,105 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
   }
 
   Widget _pad() {
-    final f = _field!;
-    final ex = widget.store.active!.exercises[f.exIndex];
-    final isKg = f.kind == _FieldKind.kg;
+    final f = _field;
+    final active = widget.store.active;
+    if (f == null ||
+        active == null ||
+        f.exIndex < 0 ||
+        f.exIndex >= active.exercises.length ||
+        f.setIndex < 0 ||
+        f.setIndex >= active.exercises[f.exIndex].sets.length) {
+      return const SizedBox.shrink();
+    }
+    final ex = active.exercises[f.exIndex];
+    final isWeight = f.kind == _FieldKind.weight;
+    final unit = widget.store.settings.weightUnitLabel;
     return NumPad(
-      title: isKg ? 'Carga (kg)' : 'Repetições',
-      subtitle: '${ex.name} · série ${f.setIndex + 1} de ${ex.sets.length}',
-      allowDecimal: isKg,
+      title: isWeight
+          ? tr('Carga ($unit)', 'Load ($unit)', 'Carga ($unit)')
+          : tr('Repetições', 'Reps', 'Repeticiones'),
+      subtitle: tr(
+        '${ex.name} · série ${f.setIndex + 1} de ${ex.sets.length}',
+        '${ex.name} · set ${f.setIndex + 1} of ${ex.sets.length}',
+        '${ex.name} · serie ${f.setIndex + 1} de ${ex.sets.length}',
+      ),
+      allowDecimal: isWeight,
       onDigit: _pressDigit,
       onBackspace: _backspace,
       onSign: _bump,
       onNext: _nextField,
-      onDone: _closePad,
+      onDone: _completeCurrentAndClose,
     );
   }
 
   Future<void> _openRestSheet(AppStore store, int exIndex) async {
     HapticFeedback.selectionClick();
-    final ex = store.active!.exercises[exIndex];
+    final active = store.active;
+    if (active == null || exIndex >= active.exercises.length) return;
+    final ex = active.exercises[exIndex];
     final result = await showModalBottomSheet<int>(
       context: context,
       showDragHandle: true,
       builder: (_) => RestTimerSheet(exerciseName: ex.name, current: ex.restSeconds),
     );
-    if (result != null) store.setRestSeconds(exIndex, result);
+    if (result == null || !mounted) return;
+    final current = store.active;
+    if (current == null || exIndex >= current.exercises.length) return;
+    store.setRestSeconds(exIndex, result);
   }
 
   Future<void> _openNote(AppStore store, int exIndex) async {
-    final ex = store.active!.exercises[exIndex];
-    final controller = TextEditingController(text: ex.note ?? '');
-    final saved = await showDialog<bool>(
+    final active = store.active;
+    if (active == null || exIndex >= active.exercises.length) return;
+    final ex = active.exercises[exIndex];
+    final note = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: L.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(ex.name, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: 3,
-          maxLength: 200,
-          decoration: const InputDecoration(
-            hintText: 'Anotações do exercício…',
-            hintStyle: TextStyle(color: L.faint),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar', style: TextStyle(color: L.soft))),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Salvar', style: TextStyle(fontWeight: FontWeight.w700)),
-          ),
-        ],
-      ),
+      builder: (_) => _NoteDialog(title: ex.name, initial: ex.note ?? ''),
     );
-    if (saved == true) store.setNote(exIndex, controller.text.trim());
+    if (note == null || !mounted) return;
+    final current = store.active;
+    if (current == null || exIndex >= current.exercises.length) return;
+    store.setNote(exIndex, note);
+  }
+
+  Future<void> _addExercise(AppStore store) async {
+    final picked = await Navigator.of(context).push<List<CatalogExercise>>(
+      MaterialPageRoute(builder: (_) => const ExercisePickerScreen()),
+    );
+    if (picked == null || picked.isEmpty) return;
+    final defaultSets = store.settings.defaultSets.clamp(1, 10);
+    for (final e in picked) {
+      store.addExercise(id: e.id, name: e.name, muscle: e.muscle, sets: defaultSets);
+    }
   }
 
   Future<void> _openTypeMenu(AppStore store, int exIndex, int setIndex) async {
     HapticFeedback.selectionClick();
-    final ex = store.active!.exercises[exIndex];
+    final active = store.active;
+    if (active == null || exIndex >= active.exercises.length) return;
+    final ex = active.exercises[exIndex];
+    if (setIndex >= ex.sets.length) return;
     final result = await showModalBottomSheet<Object>(
       context: context,
       showDragHandle: true,
       builder: (_) => SetTypeSheet(current: ex.sets[setIndex].type, canRemove: ex.sets.length > 1),
     );
-    if (result == null) return;
+    if (result == null || !mounted) return;
+    final current = store.active;
+    if (current == null || exIndex >= current.exercises.length) return;
     if (result == 'remove') {
+      _dismissPad();
       store.removeSet(exIndex, setIndex);
-      _closePad();
     } else if (result is SetType) {
+      if (setIndex >= current.exercises[exIndex].sets.length) return;
       store.setSetType(exIndex, setIndex, result);
     }
   }
 
   void _exerciseMenu(AppStore store, int exIndex) {
-    final ex = store.active!.exercises[exIndex];
+    final active = store.active;
+    if (active == null || exIndex >= active.exercises.length) return;
+    final ex = active.exercises[exIndex];
     showModalBottomSheet(
       context: context,
       showDragHandle: true,
@@ -721,7 +1054,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
             ),
             ListTile(
               leading: const Icon(Icons.add_rounded),
-              title: const Text('Adicionar série'),
+              title: Text(tr('Adicionar série', 'Add set', 'Añadir serie')),
               onTap: () {
                 Navigator.pop(ctx);
                 store.addSet(exIndex);
@@ -729,7 +1062,7 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
             ),
             ListTile(
               leading: const Icon(Icons.timer_outlined),
-              title: const Text('Reiniciar descanso'),
+              title: Text(tr('Pular descanso', 'Skip rest', 'Saltar descanso')),
               onTap: () {
                 Navigator.pop(ctx);
                 store.skipRest();
@@ -737,8 +1070,30 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
             ),
             ListTile(
               leading: const Icon(Icons.emoji_events_outlined),
-              title: Text('Melhor carga: ${kg(store.bests[ex.id] ?? 0)} kg'),
-              subtitle: Text('${ex.previous.length} séries na última vez'),
+              title: Text(
+                tr(
+                  'Melhor carga: ${store.weightText(store.bests[ex.id] ?? 0)}',
+                  'Best load: ${store.weightText(store.bests[ex.id] ?? 0)}',
+                  'Mejor carga: ${store.weightText(store.bests[ex.id] ?? 0)}',
+                ),
+              ),
+              subtitle: Text(
+                tr(
+                  '${ex.previous.length} séries na última vez',
+                  '${ex.previous.length} sets last time',
+                  '${ex.previous.length} series la última vez',
+                ),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline_rounded, color: L.danger),
+              title: Text(tr('Remover exercício', 'Remove exercise', 'Quitar ejercicio'),
+                  style: const TextStyle(color: L.danger)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _dismissPad();
+                store.removeExercise(exIndex);
+              },
             ),
           ],
         ),
@@ -748,14 +1103,28 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
 
   void _toggleSet(AppStore store, int exIndex, int setIndex) {
     HapticFeedback.mediumImpact();
+    final active = store.active;
+    if (active == null || exIndex >= active.exercises.length) {
+      _dismissPad();
+      return;
+    }
+    if (setIndex >= active.exercises[exIndex].sets.length) {
+      _dismissPad();
+      return;
+    }
     final isPr = store.toggleSet(exIndex, setIndex);
-    _closePad();
+    _dismissPad();
     if (!isPr || !mounted) return;
-    final s = store.active!.exercises[exIndex].sets[setIndex];
+    final updated = store.active;
+    if (updated == null || exIndex >= updated.exercises.length) return;
+    final sets = updated.exercises[exIndex].sets;
+    if (setIndex >= sets.length) return;
+    final s = sets[setIndex];
+    final weight = store.weightText(s.kg);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
-        content: Text('Novo recorde: ${kg(s.kg)} kg 🏆'),
+        content: Text(tr('Novo recorde: $weight 🏆', 'New personal record: $weight 🏆', '¡Nuevo récord personal: $weight! 🏆')),
         duration: const Duration(seconds: 2),
       ));
   }
@@ -773,30 +1142,60 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
     final w = store.active!;
     final done = w.exercises.fold(0, (a, e) => a + e.doneSets);
     final logged = w.exercises.where((e) => e.doneSets > 0).length;
+    final doneLabel = tr(
+      '$done ${done == 1 ? 'série' : 'séries'}',
+      '$done ${done == 1 ? 'set' : 'sets'}',
+      '$done ${done == 1 ? 'serie' : 'series'}',
+    );
+    final loggedLabel = tr(
+      '$logged ${logged == 1 ? 'exercício' : 'exercícios'}',
+      '$logged ${logged == 1 ? 'exercise' : 'exercises'}',
+      '$logged ${logged == 1 ? 'ejercicio' : 'ejercicios'}',
+    );
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: L.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Finalizar treino?'),
-        content: Text('$done ${done == 1 ? 'série' : 'séries'} · ${volume(w.volume)}\n'
-            '$logged ${logged == 1 ? 'exercício' : 'exercícios'}'),
+        title: Text(
+          tr('Finalizar treino?', 'Finish workout?', '¿Finalizar entrenamiento?'),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        ),
+        content: Text(
+          '$doneLabel · ${store.volumeText(w.volume)}\n$loggedLabel',
+          style: const TextStyle(color: L.soft, height: 1.4),
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Continuar', style: TextStyle(color: L.soft))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(tr('Continuar', 'Continue', 'Continuar'), style: const TextStyle(color: L.soft)),
+          ),
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
+              _dismissPad();
               final prs = List<String>.from(store.sessionPrs);
               final done = store.finishWorkout();
               HapticFeedback.mediumImpact();
               widget.onGoHome?.call();
               if (done != null) {
+                if (!mounted) return;
                 Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => SummaryScreen(workout: done, prs: prs),
+                  builder: (_) => SummaryScreen(workout: done, prs: prs, store: store),
                 ));
+              } else if (mounted) {
+                ScaffoldMessenger.of(context)
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(SnackBar(
+                    content: Text(tr(
+                      'Nenhuma série concluída — treino descartado.',
+                      'No completed sets — workout discarded.',
+                      'Ninguna serie completada — entrenamiento descartado.',
+                    )),
+                  ));
               }
             },
-            child: const Text('Finalizar', style: TextStyle(fontWeight: FontWeight.w700)),
+            child: Text(tr('Finalizar', 'Finish', 'Finalizar'), style: const TextStyle(fontWeight: FontWeight.w700)),
           ),
         ],
       ),
@@ -804,21 +1203,37 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
   }
 
   void _confirmDiscard(AppStore store) {
+    if (!store.settings.confirmDiscard) {
+      _dismissPad();
+      store.discardWorkout();
+      return;
+    }
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: L.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Descartar treino?'),
-        content: const Text('As séries registradas serão perdidas.'),
+        title: Text(
+          tr('Descartar treino?', 'Discard workout?', '¿Descartar entrenamiento?'),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        ),
+        content: Text(
+          tr('As séries registradas serão perdidas.', 'Recorded sets will be lost.', 'Las series registradas se perderán.'),
+          style: const TextStyle(color: L.soft),
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Voltar', style: TextStyle(color: L.soft))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(tr('Voltar', 'Back', 'Volver'), style: const TextStyle(color: L.soft)),
+          ),
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
+              _dismissPad();
               store.discardWorkout();
             },
-            child: const Text('Descartar', style: TextStyle(color: L.danger, fontWeight: FontWeight.w700)),
+            child: Text(tr('Descartar', 'Discard', 'Descartar'),
+                style: const TextStyle(color: L.danger, fontWeight: FontWeight.w700)),
           ),
         ],
       ),
@@ -826,7 +1241,97 @@ class _WorkoutScreenState extends State<WorkoutScreen> {
   }
 }
 
-enum _FieldKind { kg, reps }
+class _QuickWorkoutNameDialog extends StatefulWidget {
+  const _QuickWorkoutNameDialog();
+  @override
+  State<_QuickWorkoutNameDialog> createState() => _QuickWorkoutNameDialogState();
+}
+
+class _QuickWorkoutNameDialogState extends State<_QuickWorkoutNameDialog> {
+  final _c = TextEditingController();
+  @override
+  void dispose() { _c.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: L.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Text(tr('Nome do treino', 'Workout name', 'Nombre del entrenamiento'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+      content: TextField(
+        controller: _c,
+        autofocus: true,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: InputDecoration(
+          hintText: tr('Ex.: Treino de peito', 'E.g. Chest workout', 'Ej.: Entrenamiento de pecho'),
+          hintStyle: const TextStyle(color: L.faint),
+        ),
+        onSubmitted: (v) => Navigator.pop(context, v.trim()),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancelar', 'Cancel', 'Cancelar'), style: const TextStyle(color: L.soft))),
+        TextButton(onPressed: () => Navigator.pop(context, _c.text.trim().isEmpty ? tr('Meu treino', 'My workout', 'Mi entrenamiento') : _c.text.trim()),
+            child: Text(tr('Iniciar', 'Start', 'Iniciar'), style: const TextStyle(fontWeight: FontWeight.w700))),
+      ],
+    );
+  }
+}
+
+class _NoteDialog extends StatefulWidget {
+  const _NoteDialog({required this.title, required this.initial});
+  final String title;
+  final String initial;
+
+  @override
+  State<_NoteDialog> createState() => _NoteDialogState();
+}
+
+class _NoteDialogState extends State<_NoteDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initial);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: L.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Text(widget.title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLines: 3,
+        maxLength: 200,
+        decoration: InputDecoration(
+          hintText: tr('Anotações do exercício…', 'Exercise notes…', 'Notas del ejercicio…'),
+          hintStyle: const TextStyle(color: L.faint),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('Cancelar', 'Cancel', 'Cancelar'), style: const TextStyle(color: L.soft)),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          child: Text(tr('Salvar', 'Save', 'Guardar'), style: const TextStyle(fontWeight: FontWeight.w700)),
+        ),
+      ],
+    );
+  }
+}
+
+
+enum _FieldKind { weight, reps }
 
 class _Field {
   const _Field(this.exIndex, this.setIndex, this.kind);
@@ -841,4 +1346,3 @@ class _Field {
   @override
   int get hashCode => Object.hash(exIndex, setIndex, kind);
 }
-

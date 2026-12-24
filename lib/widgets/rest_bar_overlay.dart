@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../i18n.dart';
 import '../store.dart';
 import '../theme.dart';
 
@@ -37,32 +38,37 @@ class RestBarOverlay extends StatelessWidget {
             valueColor: const AlwaysStoppedAnimation(L.blue),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
             child: Row(
               children: [
                 _barBtn('−15', () => store.adjustRest(-15)),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
-                    _label(rest),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.5,
-                        fontFeatures: [FontFeature.tabularFigures()]),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      _label(rest),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.5,
+                          fontFeatures: [FontFeature.tabularFigures()]),
+                    ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 _barBtn('+15', () => store.adjustRest(15)),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 GestureDetector(
                   onTap: store.skipRest,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     decoration: BoxDecoration(color: L.blue, borderRadius: BorderRadius.circular(13)),
-                    child: const Text('Pular',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white)),
+                    child: Text(
+                      tr('Pular', 'Skip', 'Saltar'),
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white),
+                    ),
                   ),
                 ),
               ],
@@ -83,7 +89,7 @@ class RestBarOverlay extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(13),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
           child: Text(label, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: L.ink)),
         ),
       ),

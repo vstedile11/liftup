@@ -17,6 +17,15 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+
+    // O lintVital do AGP 9.3.1 quebra com o JDK 17 do ambiente
+    // (NoSuchMethodError em java.util.List.removeLast ao analisar plugins).
+    // O lint não é necessário para gerar o APK release.
+    tasks.configureEach {
+        if (name.startsWith("lintVital")) {
+            enabled = false
+        }
+    }
 }
 
 tasks.register<Delete>("clean") {

@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../fmt.dart';
+import '../i18n.dart';
+import '../models.dart';
 import '../store.dart';
 import '../theme.dart';
 
@@ -14,6 +16,7 @@ class ActiveWorkoutDock extends StatefulWidget {
   const ActiveWorkoutDock({super.key, required this.store, required this.onOpen, this.visible = true});
   final AppStore store;
   final VoidCallback onOpen;
+
   /// Falso na aba de treino (a pílula some e o conteúdo aparece atrás).
   final bool visible;
 
@@ -28,7 +31,11 @@ class _ActiveWorkoutDockState extends State<ActiveWorkoutDock> {
   void initState() {
     super.initState();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      final store = widget.store;
+      if (store.active != null && (widget.visible || store.restEndsAt != null)) {
+        setState(() {});
+      }
     });
   }
 
@@ -50,11 +57,11 @@ class _ActiveWorkoutDockState extends State<ActiveWorkoutDock> {
     // Nome do exercício que está em foco (primeiro sem séries concluídas,
     // ou o último se todos já foram feitos).
     String exercise = '';
-    if (workout != null) {
+    if (workout != null && workout.exercises.isNotEmpty) {
       final pending = workout.exercises.where((e) => e.doneSets < e.sets.length);
       final pick = pending.isNotEmpty ? pending.first : workout.exercises.last;
       exercise = pick.name;
-      if (pick.muscle.isNotEmpty) exercise = '${pick.name} · ${pick.muscle}';
+      if (pick.muscle.isNotEmpty) exercise = '${pick.name} · ${muscleName(pick.muscle)}';
     }
 
     final seconds = start == null ? 0 : DateTime.now().difference(start).inSeconds;
@@ -116,7 +123,9 @@ class _ActiveWorkoutDockState extends State<ActiveWorkoutDock> {
                                 const SizedBox(width: 8),
                                 Flexible(
                                   child: Text(
-                                    resting ? 'Descanso ${mmss(rest)}' : 'Treino ${mmss(seconds)}',
+                                    resting
+                                        ? tr('Descanso ${mmss(rest)}', 'Rest ${mmss(rest)}', 'Descanso ${mmss(rest)}')
+                                        : tr('Treino ${mmss(seconds)}', 'Workout ${mmss(seconds)}', 'Entreno ${mmss(seconds)}'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
@@ -140,7 +149,7 @@ class _ActiveWorkoutDockState extends State<ActiveWorkoutDock> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      _TrashButton(onConfirm: store.discardWorkout),
+                      _TrashButton(onConfirm: store.discardWorkout, confirm: store.settings.confirmDiscard),
                     ],
                   ),
                 ),
@@ -154,8 +163,9 @@ class _ActiveWorkoutDockState extends State<ActiveWorkoutDock> {
 }
 
 class _TrashButton extends StatelessWidget {
-  const _TrashButton({required this.onConfirm});
+  const _TrashButton({required this.onConfirm, required this.confirm});
   final VoidCallback onConfirm;
+  final bool confirm;
 
   @override
   Widget build(BuildContext context) {
@@ -175,21 +185,37 @@ class _TrashButton extends StatelessWidget {
 
   void _confirm(BuildContext context) {
     HapticFeedback.mediumImpact();
+    if (!confirm) {
+      onConfirm();
+      return;
+    }
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: L.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Descartar treino?'),
-        content: const Text('As séries registradas serão perdidas.'),
+        title: Text(
+          tr('Descartar treino?', 'Discard workout?', '¿Descartar entrenamiento?'),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        ),
+        content: Text(
+          tr('As séries registradas serão perdidas.', 'Recorded sets will be lost.', 'Las series registradas se perderán.'),
+          style: const TextStyle(color: L.soft),
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Voltar', style: TextStyle(color: L.soft))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(tr('Voltar', 'Back', 'Volver'), style: const TextStyle(color: L.soft)),
+          ),
           TextButton(
             onPressed: () {
               Navigator.pop(ctx);
               onConfirm();
             },
-            child: const Text('Descartar', style: TextStyle(color: L.danger, fontWeight: FontWeight.w700)),
+            child: Text(
+              tr('Descartar', 'Discard', 'Descartar'),
+              style: const TextStyle(color: L.danger, fontWeight: FontWeight.w700),
+            ),
           ),
         ],
       ),

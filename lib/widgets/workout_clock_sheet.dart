@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../i18n.dart';
 import '../store.dart';
 import '../theme.dart';
 
@@ -22,9 +23,10 @@ class _WorkoutClockSheetState extends State<WorkoutClockSheet> {
 
   // Timer
   int _timerSeconds = 60;
+  int _timerLeft = 60;
   Timer? _timerTick;
-  int _timerLeft = 0;
   bool _timerRunning = false;
+  bool _timerPaused = false;
 
   // Cronômetro
   Timer? _swTick;
@@ -57,28 +59,44 @@ class _WorkoutClockSheetState extends State<WorkoutClockSheet> {
     _timerTick?.cancel();
     _timerTick = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
-      setState(() => _timerLeft = widget.store.restRemaining);
-      if (widget.store.restRemaining <= 0) {
+      final remaining = widget.store.restRemaining;
+      if (remaining <= 0) {
         _timerTick?.cancel();
-        _timerRunning = false;
+        _timerTick = null;
+        setState(() {
+          _timerLeft = 0;
+          _timerRunning = false;
+          _timerPaused = false;
+        });
         HapticFeedback.mediumImpact();
+        return;
       }
+      setState(() => _timerLeft = remaining);
     });
   }
 
   void _toggleTimer() {
-    setState(() {
-      if (_timerRunning) {
-        widget.store.skipRest();
-        _timerTick?.cancel();
+    if (_timerRunning) {
+      final left = widget.store.restRemaining;
+      widget.store.skipRest();
+      _timerTick?.cancel();
+      _timerTick = null;
+      setState(() {
+        _timerLeft = left;
         _timerRunning = false;
-      } else {
-        _timerLeft = _timerSeconds;
-        widget.store.startRest(_timerSeconds);
-        _timerRunning = true;
-        _startTimerTick();
-      }
+        _timerPaused = left > 0;
+      });
+      return;
+    }
+    final duration = (_timerPaused && _timerLeft > 0) ? _timerLeft : _timerSeconds;
+    if (duration <= 0) return;
+    widget.store.startRest(duration);
+    setState(() {
+      _timerLeft = duration;
+      _timerRunning = true;
+      _timerPaused = false;
     });
+    _startTimerTick();
   }
 
   void _bumpTimer(int delta) {
@@ -86,8 +104,23 @@ class _WorkoutClockSheetState extends State<WorkoutClockSheet> {
       if (_timerRunning) {
         widget.store.adjustRest(delta);
         _timerLeft = widget.store.restRemaining;
+        if (_timerLeft <= 0) {
+          _timerRunning = false;
+          _timerPaused = false;
+          _timerTick?.cancel();
+          _timerTick = null;
+        }
+      } else if (_timerPaused) {
+        final next = _timerLeft + delta;
+        if (next <= 0) {
+          _timerLeft = 0;
+          _timerPaused = false;
+        } else {
+          _timerLeft = next > 3600 ? 3600 : next;
+        }
       } else {
         _timerSeconds = (_timerSeconds + delta).clamp(15, 3600);
+        _timerLeft = _timerSeconds;
       }
     });
   }
@@ -126,18 +159,18 @@ class _WorkoutClockSheetState extends State<WorkoutClockSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 6, 20, 26),
+    final bottom = MediaQuery.of(context).padding.bottom;
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(20, 6, 20, bottom + 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Cabeçalho: título + engrenagem.
+          // Cabeçalho: título centralizado.
           Row(
             children: [
               const Spacer(),
-              const Text('Relógio', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              Text(tr('Relógio', 'Clock', 'Reloj'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
               const Spacer(),
-              Icon(Icons.tune_rounded, size: 22, color: L.soft),
             ],
           ),
           const SizedBox(height: 16),
@@ -150,8 +183,8 @@ class _WorkoutClockSheetState extends State<WorkoutClockSheet> {
             ),
             child: Row(
               children: [
-                _seg('Timer', 0),
-                _seg('Cronômetro', 1),
+                _seg(tr('Timer', 'Timer', 'Temporizador'), 0),
+                _seg(tr('Cronômetro', 'Stopwatch', 'Cronómetro'), 1),
               ],
             ),
           ),
@@ -188,15 +221,17 @@ class _WorkoutClockSheetState extends State<WorkoutClockSheet> {
   }
 
   Widget _timerView() {
-    final shown = _timerRunning ? _timerLeft : _timerSeconds;
-    final total = _timerRunning ? widget.store.restTotal : _timerSeconds;
-    final progress = total == 0 ? 0.0 : (shown / total).clamp(0.0, 1.0);
+    final shown = _timerLeft;
+    final total = (_timerRunning || _timerPaused) ? widget.store.restTotal : _timerSeconds;
+    final progress = total <= 0 ? 0.0 : (shown / total).clamp(0.0, 1.0);
     return Column(
       children: [
         _clockCircle(
           label: _mmss(shown),
           progress: progress,
-          sub: _timerRunning ? 'descanso' : null,
+          sub: _timerRunning
+              ? tr('descanso', 'rest', 'descanso')
+              : (_timerPaused ? tr('pausado', 'paused', 'pausado') : null),
         ),
         const SizedBox(height: 14),
         Row(
@@ -207,7 +242,14 @@ class _WorkoutClockSheetState extends State<WorkoutClockSheet> {
           ],
         ),
         const SizedBox(height: 18),
-        _bigBtn(_timerRunning ? 'Pausar' : 'Iniciar', _toggleTimer),
+        _bigBtn(
+          _timerRunning
+              ? tr('Pausar', 'Pause', 'Pausar')
+              : (_timerPaused && _timerLeft > 0
+                  ? tr('Continuar', 'Resume', 'Continuar')
+                  : tr('Iniciar', 'Start', 'Iniciar')),
+          _toggleTimer,
+        ),
       ],
     );
   }
@@ -222,9 +264,12 @@ class _WorkoutClockSheetState extends State<WorkoutClockSheet> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            _linkBtn('Zerar', _resetStopwatch),
+            _linkBtn(tr('Zerar', 'Reset', 'Reiniciar'), _resetStopwatch),
             const SizedBox(width: 10),
-            _bigBtnSmall(_swRunning ? 'Pausar' : 'Iniciar', _toggleStopwatch),
+            _bigBtnSmall(
+              _swRunning ? tr('Pausar', 'Pause', 'Pausar') : tr('Iniciar', 'Start', 'Iniciar'),
+              _toggleStopwatch,
+            ),
           ],
         ),
       ],

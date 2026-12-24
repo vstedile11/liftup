@@ -1,8 +1,11 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'fmt.dart';
+import 'i18n.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -19,46 +22,82 @@ class LiftMark extends StatelessWidget {
       );
 }
 
+/// Quantidade de avatares locais selecionáveis no perfil.
+const avatarPresetCount = 8;
+
 class AvatarCircle extends StatelessWidget {
-  const AvatarCircle({super.key, this.size = 44, this.ring = false});
+  const AvatarCircle({super.key, this.size = 44, this.ring = false, this.preset = 0, this.photoPath});
   final double size;
   final bool ring;
+  final int preset;
+  final String? photoPath;
+
+  static const _styles = <(List<Color>, IconData?)>[
+    ([Color(0xFF2A2A2E), Color(0xFF131315)], null),
+    ([Color(0xFF1D4E89), Color(0xFF12233D)], Icons.person_rounded),
+    ([Color(0xFF7C3AED), Color(0xFF2E1065)], Icons.bolt_rounded),
+    ([Color(0xFFB45309), Color(0xFF451A03)], Icons.local_fire_department_rounded),
+    ([Color(0xFF047857), Color(0xFF022C22)], Icons.fitness_center_rounded),
+    ([Color(0xFFBE123C), Color(0xFF4C0519)], Icons.favorite_rounded),
+    ([Color(0xFF0E7490), Color(0xFF083344)], Icons.self_improvement_rounded),
+    ([Color(0xFF4B5563), Color(0xFF111827)], Icons.sports_martial_arts_rounded),
+  ];
 
   @override
   Widget build(BuildContext context) {
+    final path = (photoPath ?? '').trim();
+    final hasPhoto = path.isNotEmpty && File(path).existsSync();
+    final safe = preset < 0 ? 0 : preset % _styles.length;
+    final (colors, icon) = _styles[safe];
+    final border = ring ? Border.all(color: Colors.white.withValues(alpha: 0.14), width: 1.5) : null;
+    if (hasPhoto) {
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(shape: BoxShape.circle, border: border),
+        clipBehavior: Clip.antiAlias,
+        child: Image.file(File(path), fit: BoxFit.cover, cacheWidth: (size * 3).round(), cacheHeight: (size * 3).round(),
+            errorBuilder: (_, _, _) => _fallback(colors, icon, border)),
+      );
+    }
+    return _fallback(colors, icon, border);
+  }
+
+  Widget _fallback(List<Color> colors, IconData? icon, BoxBorder? border) {
     return Container(
       width: size,
       height: size,
       padding: EdgeInsets.all(size * 0.16),
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF2A2A2E), Color(0xFF131315)],
-        ),
-        border: ring ? Border.all(color: Colors.white.withValues(alpha: 0.14), width: 1.5) : null,
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: colors),
+        border: border,
       ),
-      child: LiftMark(size: size * 0.72),
+      child: icon == null ? LiftMark(size: size * 0.72) : Icon(icon, size: size * 0.5, color: Colors.white),
     );
   }
 }
 
 /// Botão de ícone discreto do topo (editar, compartilhar, ajustes).
 class TopIconButton extends StatelessWidget {
-  const TopIconButton({super.key, required this.icon, this.onTap, this.size = 22});
+  const TopIconButton({super.key, required this.icon, this.onTap, this.size = 22, this.label});
   final IconData icon;
   final VoidCallback? onTap;
   final double size;
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
-    return InkResponse(
-      onTap: onTap,
-      radius: 22,
-      child: Padding(
-        padding: const EdgeInsets.all(6),
-        child: Icon(icon, size: size, color: L.ink),
+    return Semantics(
+      button: true,
+      label: label,
+      child: InkResponse(
+        onTap: onTap,
+        radius: 22,
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Icon(icon, size: size, color: L.ink),
+        ),
       ),
     );
   }
@@ -74,33 +113,39 @@ class LChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOut,
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-        decoration: BoxDecoration(
-          color: selected ? L.ink : L.surfaceHigh,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 15, color: selected ? L.bg : L.soft),
-              const SizedBox(width: 6),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                letterSpacing: -0.2,
-                color: selected ? L.bg : L.ink,
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+          decoration: BoxDecoration(
+            color: selected ? L.ink : L.surfaceHigh,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 15, color: selected ? L.bg : L.soft),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.2,
+                  color: selected ? L.bg : L.ink,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -202,7 +247,7 @@ class _BarPainter extends CustomPainter {
       final y = top + plotH * (1 - i / 2);
       canvas.drawLine(Offset(left, y), Offset(size.width, y), grid);
       final v = niceMax * i / 2;
-      final label = v == 0 ? '0' : '${v.toStringAsFixed(0)}$unit';
+      final label = v == 0 ? '0' : '${_axisValue(v)}$unit';
       _text(canvas, label, Offset(0, y - 7), labelStyle);
     }
 
@@ -246,8 +291,17 @@ class _BarPainter extends CustomPainter {
     tp.paint(c, at);
   }
 
+  String _axisValue(double v) {
+    final rounded = v.roundToDouble();
+    if ((v - rounded).abs() < 0.001) return rounded.toStringAsFixed(0);
+    var s = v.toStringAsFixed(1);
+    if (s.endsWith('.0')) s = s.substring(0, s.length - 2);
+    return s.replaceAll('.', decimalSeparator());
+  }
+
   @override
-  bool shouldRepaint(covariant _BarPainter old) => old.progress != progress || old.buckets != buckets;
+  bool shouldRepaint(covariant _BarPainter old) =>
+      old.progress != progress || old.buckets != buckets || old.unit != unit;
 }
 
 /// Mini barras da semana (Home).
@@ -258,7 +312,11 @@ class WeekBars extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const labels = ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'];
+    final labels = switch (currentLanguage) {
+      AppLanguage.pt => const ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'],
+      AppLanguage.en => const ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
+      AppLanguage.es => const ['L', 'M', 'X', 'J', 'V', 'S', 'D'],
+    };
     final today = DateTime.now().weekday - 1;
     return Column(
       children: [
@@ -338,15 +396,14 @@ class LiftBottomNav extends StatelessWidget {
   final int index;
   final ValueChanged<int> onChanged;
 
-  static const _items = [
-    (Icons.home_outlined, Icons.home_rounded, 'Início'),
-    (Icons.fitness_center_outlined, Icons.fitness_center_rounded, 'Treino'),
-    (Icons.person_outline_rounded, Icons.person_rounded, 'Perfil'),
-  ];
-
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.of(context).padding.bottom;
+    final items = [
+      (Icons.home_outlined, Icons.home_rounded, tr('Início', 'Home', 'Inicio')),
+      (Icons.fitness_center_outlined, Icons.fitness_center_rounded, tr('Treino', 'Workout', 'Entreno')),
+      (Icons.person_outline_rounded, Icons.person_rounded, tr('Perfil', 'Profile', 'Perfil')),
+    ];
     return Container(
       padding: EdgeInsets.only(top: 8, bottom: math.max(bottom, 8)),
       decoration: const BoxDecoration(
@@ -354,40 +411,48 @@ class LiftBottomNav extends StatelessWidget {
         border: Border(top: BorderSide(color: L.line)),
       ),
       child: Row(
-        children: List.generate(_items.length, (i) {
-          final (outline, filled, label) = _items[i];
+        children: List.generate(items.length, (i) {
+          final (outline, filled, label) = items[i];
           final active = i == index;
           return Expanded(
-            child: InkResponse(
-              onTap: () {
-                HapticFeedback.selectionClick();
-                onChanged(i);
-              },
-              radius: 36,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    height: 30,
-                    width: 46,
-                    decoration: BoxDecoration(
-                      color: active ? L.ink : Colors.transparent,
-                      borderRadius: BorderRadius.circular(15),
+            child: Semantics(
+              button: true,
+              selected: active,
+              label: label,
+              excludeSemantics: true,
+              child: InkResponse(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  onChanged(i);
+                },
+                radius: 36,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      height: 30,
+                      width: 46,
+                      decoration: BoxDecoration(
+                        color: active ? L.ink : Colors.transparent,
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      child: Icon(active ? filled : outline, size: 21, color: active ? L.bg : L.faint),
                     ),
-                    child: Icon(active ? filled : outline, size: 21, color: active ? L.bg : L.faint),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                      color: active ? L.ink : L.faint,
-                      letterSpacing: 0.1,
+                    const SizedBox(height: 4),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 11,
+                        height: 1.25,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                        color: active ? L.ink : L.faint,
+                        letterSpacing: 0.1,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );

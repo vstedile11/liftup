@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../i18n.dart';
 import '../models.dart';
 import '../theme.dart';
 
@@ -25,10 +26,12 @@ class SetTypeSheet extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
-            child: Text('Selecionar tipo de série',
-                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, letterSpacing: -0.2)),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(
+              tr('Selecionar tipo de série', 'Select set type', 'Seleccionar tipo de serie'),
+              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, letterSpacing: -0.2),
+            ),
           ),
           const SizedBox(height: 8),
           Container(
@@ -43,18 +46,16 @@ class SetTypeSheet extends StatelessWidget {
                     leading: Text(tag,
                         style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: color)),
                     label: label,
-                    trailing: active
-                        ? const Icon(Icons.check_circle_rounded, size: 20)
-                        : Icon(Icons.help_outline_rounded, size: 19, color: Colors.white.withValues(alpha: 0.30)),
+                    trailing: active ? const Icon(Icons.check_circle_rounded, size: 20) : null,
                     onTap: () => Navigator.pop(context, _toType(action)),
-                    onHelp: () => _help(context, label, hint),
+                    onHelp: active ? null : () => _help(context, label, hint),
                   );
                 }),
                 Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 12), color: L.line),
                 _row(
                   context: context,
                   leading: const Text('✕', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Color(0xFFFF6B5E))),
-                  label: 'Remover série',
+                  label: tr('Remover série', 'Remove set', 'Eliminar serie'),
                   enabled: canRemove,
                   onTap: canRemove ? () => Navigator.pop(context, 'remove') : null,
                 ),
@@ -103,7 +104,7 @@ class SetTypeSheet extends StatelessWidget {
               ),
             ),
             if (trailing != null)
-              GestureDetector(onTap: onHelp, child: trailing)
+              onHelp != null ? GestureDetector(onTap: onHelp, child: trailing) : trailing
             else if (onHelp != null)
               IconButton(
                 onPressed: onHelp,
@@ -124,7 +125,12 @@ class SetTypeSheet extends StatelessWidget {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
         content: Text(body, style: const TextStyle(fontSize: 14, color: L.soft, height: 1.4)),
-        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Entendi'))],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('Entendi', 'Got it', 'Entendido')),
+          ),
+        ],
       ),
     );
   }
